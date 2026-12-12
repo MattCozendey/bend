@@ -1637,15 +1637,16 @@ function kernel_bin(): string {
   const text = fs.readFileSync(src, "utf8");
   const hash = crypto.createHash("sha256").update(LEAN_VERSION).update("\0").update(text).digest("hex").slice(0, 16);
   const dir = path.join(os.homedir(), ".bend", "bendtt", hash);
-  const bin = path.join(dir, "bendtt");
+  const ext = B.WIN ? ".exe" : "";
+  const out = "bendtt" + ext;
+  const bin = path.join(dir, out);
   if (fs.existsSync(bin)) {
     return bin;
   }
   const home = path.join(os.homedir(), ".elan", "toolchains", "leanprover--lean4---v" + LEAN_VERSION, "bin");
   const tool = (t: string) => fs.existsSync(path.join(home, t)) ? path.join(home, t) : t;
   fs.mkdirSync(dir, { recursive: true });
-  // a build of its own, renamed into place whole: runs that start together
-  // share no bendtt.c, and bin is only ever a finished kernel
+  // Concurrent builds share neither bendtt.c nor an unfinished executable.
   const tmp = fs.mkdtempSync(path.join(dir, "build-"));
   const fail = (why: string): never => {
     throw new Error("BendTT infrastructure: the kernel did not build (" + why
@@ -1659,14 +1660,14 @@ function kernel_bin(): string {
     return text;
   };
   try {
-    const version = run(tool("lean"), ["--version"]);
+    const version = run(tool("lean" + ext), ["--version"]);
     if (version.match(/^Lean \(version ([^,\s)]+)/m)?.[1] !== LEAN_VERSION) {
       fail("lean --version: " + version.trim().slice(0, 300));
     }
     fs.copyFileSync(src, path.join(tmp, "bendtt.lean"));
-    run(tool("lean"), ["-c", "bendtt.c", "bendtt.lean"]);
-    run(tool("leanc"), ["-O3", "-DNDEBUG", "bendtt.c", "-o", "bendtt"]);
-    fs.renameSync(path.join(tmp, "bendtt"), bin);
+    run(tool("lean" + ext), ["-c", "bendtt.c", "bendtt.lean"]);
+    run(tool("leanc" + ext), ["-O3", "-DNDEBUG", "bendtt.c", "-o", out]);
+    fs.renameSync(path.join(tmp, out), bin);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
