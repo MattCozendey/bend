@@ -3258,7 +3258,7 @@ static int pthread_join(pthread_t t, void** out) {
 
 // A high-resolution waitable timer: Sleep rounds to whole milliseconds and
 // wakes a tick late, past a 60 Hz frame's due.
-static int nanosleep(const struct timespec* t, struct timespec* r) {
+static int win_nanosleep(const struct timespec* t, struct timespec* r) {
   static _Thread_local HANDLE h;
   LARGE_INTEGER due = { .QuadPart = -(LONGLONG)(t->tv_sec * 10000000ll
     + t->tv_nsec / 100) };
@@ -3271,6 +3271,8 @@ static int nanosleep(const struct timespec* t, struct timespec* r) {
   WaitForSingleObject(h, INFINITE);
   return 0;
 }
+
+#define nanosleep win_nanosleep
 
 // A failed Winsock call sets errno as a POSIX one does: WSAEWOULDBLOCK is
 // the call's pending code (EAGAIN, or EINPROGRESS for connect), the rest
@@ -3297,6 +3299,20 @@ static ssize_t win_net(ssize_t r, int pending) {
     errno = code == WSAEWOULDBLOCK ? pending : win_errno(code);
   }
   return r;
+}
+
+// The scheduler carries socket descriptors in int/u32 slots. Reject and close
+// a pointer-width Winsock handle before narrowing it, including wake sockets.
+static int win_socket_fd(SOCKET s) {
+  if (s == INVALID_SOCKET) {
+    return (int)win_net(-1, EAGAIN);
+  }
+  if (s > INT_MAX) {
+    closesocket(s);
+    errno = EMFILE;
+    return -1;
+  }
+  return (int)s;
 }
 
 // A datagram past the buffer is cut to it, as on POSIX.
@@ -3349,13 +3365,19 @@ static int socketpair(int d, int t, int p, int fd[2]) {
     closesocket(a);
     return -1;
   }
+  if (a > INT_MAX || b > INT_MAX) {
+    closesocket(a);
+    closesocket(b);
+    errno = EMFILE;
+    return -1;
+  }
   fd[0] = (int)b;
   fd[1] = (int)a;
   return 0;
 }
 
-#define socket(d, t, p)          (int)win_net((int)socket(d, t, p), EAGAIN)
-#define accept(s, a, n)          (int)win_net((int)accept(s, a, n), EAGAIN)
+#define socket(d, t, p)          win_socket_fd(socket(d, t, p))
+#define accept(s, a, n)          win_socket_fd(accept(s, a, n))
 #define bind(s, a, n)            (int)win_net(bind(s, a, n), EAGAIN)
 #define listen(s, n)             (int)win_net(listen(s, n), EAGAIN)
 #define connect(s, a, n)         (int)win_net(connect(s, a, n), EINPROGRESS)
